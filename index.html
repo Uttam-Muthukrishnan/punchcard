@@ -1,0 +1,373 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!-- Security: only run this site's code and one exact, pinned Supabase file; no inline code or styles;
+       only talk to Supabase (plus the anonymous leaked-password check). -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js; style-src 'self' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' https://*.supabase.co wss://*.supabase.co https://api.pwnedpasswords.com https://cdn.jsdelivr.net https://fonts.googleapis.com https://fonts.gstatic.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; upgrade-insecure-requests">
+  <meta name="referrer" content="no-referrer">
+  <title>Punchcard</title>
+  <meta name="description" content="A private shift tracker: hours, pay and days worked, synced across your devices.">
+  <meta name="theme-color" content="#050506">
+  <meta name="color-scheme" content="dark">
+
+  <!-- Install as an app (iOS + Android) -->
+  <link rel="manifest" href="manifest.webmanifest">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-title" content="Punchcard">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="frame" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+
+  <!-- Sign-in / onboarding -->
+  <main id="lock" class="lock" hidden>
+    <div class="lock-panel panel">
+      <svg class="lock-dial" viewBox="0 0 200 200" aria-hidden="true">
+        <circle cx="100" cy="100" r="92" class="ld-ticks"/>
+        <circle cx="100" cy="100" r="74" class="ld-ring"/>
+        <circle cx="100" cy="100" r="74" class="ld-arc"/>
+        <circle cx="100" cy="100" r="52" class="ld-ring"/>
+        <circle cx="100" cy="100" r="52" class="ld-arc2"/>
+        <rect x="84" y="84" width="32" height="32" class="ld-core"/>
+        <circle cx="100" cy="100" r="7" class="ld-hole"/>
+      </svg>
+      <h1 class="wordmark">Punchcard</h1>
+      <p class="tag">Shift tracker · hours · pay</p>
+
+      <div id="notConfigured" class="stack" hidden>
+        <p class="lead">Almost there. Add your Supabase project URL and key to <b>config.js</b>, then reload. The README walks you through it.</p>
+      </div>
+
+      <div id="loadFailed" class="stack" hidden>
+        <p class="lead">Punchcard couldn't load. Check your internet connection, then try again.</p>
+        <button class="btn primary" type="button" id="retryBtn">Try again</button>
+      </div>
+
+      <form id="resetForm" class="stack" hidden>
+        <p class="lead">Enter your email and we'll send you a code to set a new password.</p>
+        <label>Email <input name="email" type="email" required autocomplete="username" inputmode="email" autocapitalize="off"></label>
+        <p class="error" role="alert"></p>
+        <button class="btn primary" type="submit">Send code</button>
+        <button class="link" type="button" data-show="signInForm">Back to sign in</button>
+      </form>
+
+      <!-- Enter the code from the email: confirms a new account, or resets a password -->
+      <form id="verifyForm" class="stack" hidden novalidate>
+        <p class="lead">Enter the code we emailed you.</p>
+        <label>Code <input name="code" class="code-input" required autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6,10}" maxlength="10" autocapitalize="off"></label>
+        <div class="recovery-only stack">
+          <label>New password <span class="opt">8+ characters, letters and numbers</span> <input name="password" type="password" autocomplete="new-password" minlength="8"></label>
+          <label>Type it again <input name="password2" type="password" autocomplete="new-password" minlength="8"></label>
+        </div>
+        <p class="error" role="alert"></p>
+        <button class="btn primary" type="submit">Confirm</button>
+        <div class="link-row">
+          <button class="link" type="button" id="resendBtn">Send a new code</button>
+          <button class="link" type="button" id="verifyBack">Use a different email</button>
+        </div>
+      </form>
+
+      <!-- Two-step sign-in: the 6-digit code from an authenticator app -->
+      <form id="mfaForm" class="stack" hidden novalidate>
+        <p class="lead">Two-step sign-in is on. Open your authenticator app and enter the 6-digit code for Punchcard.</p>
+        <label>Authenticator code <input name="code" class="code-input" required autocomplete="one-time-code" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" autocapitalize="off"></label>
+        <p class="error" role="alert"></p>
+        <button class="btn primary" type="submit">Verify</button>
+        <button class="link" type="button" id="mfaCancel">Lost your authenticator? Sign out</button>
+      </form>
+
+      <form id="newPassForm" class="stack" hidden>
+        <p class="lead">Choose a new password.</p>
+        <label>New password <span class="opt">8+ characters, letters and numbers</span> <input name="password" type="password" required autocomplete="new-password" minlength="8"></label>
+        <label>Type it again <input name="password2" type="password" required autocomplete="new-password" minlength="8"></label>
+        <p class="error" role="alert"></p>
+        <button class="btn primary" type="submit">Save new password</button>
+      </form>
+
+      <form id="signInForm" class="stack" hidden>
+        <p class="lead">Sign in to see your shifts on any device.</p>
+        <label>Email <input name="email" type="email" required autocomplete="username" inputmode="email" autocapitalize="off"></label>
+        <label>Password <input name="password" type="password" required autocomplete="current-password" minlength="6"></label>
+        <p class="error" role="alert"></p>
+        <button class="btn primary" type="submit">Sign in</button>
+        <div class="link-row">
+          <button class="link" type="button" data-show="resetForm">Forgot password?</button>
+          <button class="link" type="button" data-show="signUpForm">Create an account</button>
+        </div>
+      </form>
+
+      <form id="signUpForm" class="stack" hidden>
+        <p class="lead">Create your account. We'll email you a code to confirm it's you. Use the email you were invited with.</p>
+        <label>Email <input name="email" type="email" required autocomplete="username" inputmode="email" autocapitalize="off"></label>
+        <label>Password <span class="opt">8+ characters, letters and numbers</span> <input name="password" type="password" required autocomplete="new-password" minlength="8"></label>
+        <label>Type it again <input name="password2" type="password" required autocomplete="new-password" minlength="8"></label>
+        <p class="error" role="alert"></p>
+        <button class="btn primary" type="submit">Create account</button>
+        <button class="link" type="button" data-show="signInForm">Already have an account? Sign in</button>
+      </form>
+
+      <form id="profileForm" class="stack" hidden novalidate>
+        <p class="lead">Last step: where do you work? Add every part-time job you have, each with its own hourly pay.</p>
+        <div class="row2 keep">
+          <label>Your name <span class="opt">optional</span> <input name="name" autocomplete="given-name" maxlength="40"></label>
+          <label>Currency <select name="currency" class="currencySelect"></select></label>
+        </div>
+        <div class="job-editor" data-editor></div>
+        <button class="link add-job" type="button" data-add-job>+ Add another job</button>
+        <p class="error" role="alert"></p>
+        <button class="btn primary" type="submit">Start tracking</button>
+      </form>
+
+      <!-- Shown once to accounts made before jobs existed -->
+      <form id="jobsForm" class="stack" hidden novalidate>
+        <p class="lead">Punchcard now tracks more than one job. Add each part-time job you work, like a warehouse and a restaurant. Your existing shifts go under the first job, and you can move any of them later.</p>
+        <div class="job-editor" data-editor></div>
+        <button class="link add-job" type="button" data-add-job>+ Add another job</button>
+        <p class="error" role="alert"></p>
+        <button class="btn primary" type="submit">Save my jobs</button>
+      </form>
+    </div>
+  </main>
+
+  <!-- The app -->
+  <div id="app" class="app" hidden>
+    <header class="topbar">
+      <span class="brand"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 2h12l4 4v16H4z"/><circle cx="12" cy="13" r="3.2"/></svg>Punchcard</span>
+      <div class="topbar-actions">
+        <span class="sync" id="syncPill" data-state="ok" title="Sync status"><i></i><span>Synced</span></span>
+        <button class="btn ghost" id="settingsBtn" type="button">Settings</button>
+      </div>
+    </header>
+
+    <div class="install-tip" id="installTip" hidden>
+      <p>Add Punchcard to your Home Screen: tap <b>Share</b> <svg aria-label="Share" viewBox="0 0 24 24" width="16" height="16"><path d="M12 3v12M7 8l5-5 5 5M5 12v8h14v-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg> then <b>Add to Home Screen</b>.</p>
+      <button class="btn ghost" type="button" id="installTipClose">Got it</button>
+    </div>
+
+    <main class="layout">
+      <section class="dial-panel panel" aria-labelledby="monthTitle">
+        <div class="month-head">
+          <button class="btn icon" id="prevMonth" type="button" aria-label="Previous month">‹</button>
+          <h2 class="month-title" id="monthTitle">Month</h2>
+          <button class="btn icon" id="nextMonth" type="button" aria-label="Next month">›</button>
+          <button class="btn ghost small" id="todayBtn" type="button">Today</button>
+        </div>
+
+        <div class="dial" id="dial">
+          <svg viewBox="0 0 400 400" id="dialSvg" role="group" aria-label="Days of the month">
+            <g id="dialTicks"></g>
+            <circle cx="200" cy="200" r="114" class="d-guide"/>
+            <circle cx="200" cy="200" r="176" class="d-guide"/>
+            <g id="dialDays"></g>
+            <g id="dialNeedle" class="d-needle"><line x1="200" y1="116" x2="200" y2="84"/><line x1="200" y1="22" x2="200" y2="10"/><rect x="195.5" y="3.5" width="9" height="9"/></g>
+            <circle cx="200" cy="200" r="82" class="d-core"/>
+          </svg>
+          <div class="dial-center" aria-live="polite">
+            <span class="dc-label" id="dcLabel">This month</span>
+            <span class="dc-value" id="dcValue">0</span>
+            <span class="dc-sub" id="dcSub">hours</span>
+          </div>
+        </div>
+        <p class="dial-hint">Tap a day to log a shift. Filled days are days you worked: the fuller, the longer.</p>
+      </section>
+
+      <div class="side">
+        <section class="clock panel" id="clock" aria-live="polite">
+          <div class="clock-text">
+            <span class="label" id="clockStatus">You're off the clock.</span>
+            <span class="clock-timer" id="clockTimer" hidden>0:00:00</span>
+            <div class="job-pick" id="clockJobs" role="radiogroup" aria-label="Job to clock in to" hidden></div>
+          </div>
+          <button class="btn primary big" id="clockBtn" type="button">Clock in</button>
+        </section>
+
+        <section class="stats panel" aria-label="Month totals">
+          <div class="stat main"><span class="label">Earned this month</span><b id="sumPay">0</b></div>
+          <div class="stat"><span class="label">Hours</span><b id="sumHours">0</b></div>
+          <div class="stat"><span class="label">Shifts</span><b id="sumShifts">0</b></div>
+          <div class="stat"><span class="label">Days worked</span><b id="sumDays">0</b></div>
+          <div class="stat"><span class="label">Days off</span><b id="sumOff">0</b></div>
+          <div class="by-job" id="byJob" hidden></div>
+        </section>
+
+        <section class="log panel">
+          <div class="log-head">
+            <h3>Shifts in <span id="logMonth"></span></h3>
+            <button class="btn ghost small" id="addShiftBtn" type="button">Log a shift</button>
+          </div>
+          <ol class="shift-list" id="shiftList"></ol>
+          <p class="empty" id="emptyLog" hidden>No shifts this month yet. Clock in when you start, or tap a day on the dial to add one.</p>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Shift dialog -->
+  <dialog id="shiftDialog" class="sheet">
+    <form id="shiftForm" class="stack" method="dialog">
+      <h3 id="shiftDialogTitle">Log a shift</h3>
+      <div class="job-pick" id="shiftJobs" role="radiogroup" aria-label="Job" hidden></div>
+      <label>Date <input name="date" type="date" required min="2000-01-01" max="2100-12-31"></label>
+      <div class="row2 keep">
+        <label>Start <input name="start" type="time" required></label>
+        <label>End <input name="end" type="time" required></label>
+      </div>
+      <div class="row2 keep">
+        <label>Unpaid break (min) <input name="breakMin" type="number" min="0" max="1440" step="5" value="0" inputmode="numeric"></label>
+        <label>Rate <input name="rate" type="number" min="0" max="100000" step="0.01" required inputmode="decimal"></label>
+      </div>
+      <label>Note <span class="opt">optional</span> <input name="note" maxlength="120" placeholder="e.g. closing shift"></label>
+      <p class="preview" id="shiftPreview"></p>
+      <p class="warn" id="shiftWarn" hidden></p>
+      <p class="error" role="alert" id="shiftError"></p>
+      <div class="sheet-actions">
+        <button class="btn danger" type="button" id="deleteShiftBtn" hidden>Delete</button>
+        <span class="spacer"></span>
+        <button class="btn ghost" type="button" data-close>Cancel</button>
+        <button class="btn primary" type="submit">Save shift</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Day dialog: a day that already has shifts -->
+  <dialog id="dayDialog" class="sheet">
+    <div class="stack">
+      <h3 id="dayTitle">Day</h3>
+      <ol class="shift-list" id="dayList"></ol>
+      <p class="preview" id="dayTotal"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button class="btn ghost" type="button" data-close>Close</button>
+        <button class="btn primary" type="button" id="dayAddBtn">Add another shift</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Settings dialog -->
+  <dialog id="settingsDialog" class="sheet">
+    <form id="settingsForm" class="stack" method="dialog" novalidate>
+      <h3>Settings</h3>
+      <div class="row2 keep">
+        <label>Your name <input name="name" maxlength="40"></label>
+        <label>Currency <select name="currency" class="currencySelect"></select></label>
+      </div>
+      <h4>Your jobs</h4>
+      <p class="small-print">Each job has its own hourly pay. Changing a rate only affects new shifts. Removing a job keeps its past shifts.</p>
+      <div class="job-editor" data-editor></div>
+      <button class="link add-job" type="button" data-add-job>+ Add another job</button>
+      <p class="error" role="alert" id="jobsMsg"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button class="btn ghost" type="button" data-close>Close</button>
+        <button class="btn primary" type="submit">Save settings</button>
+      </div>
+
+      <hr>
+      <h4>Export</h4>
+      <p class="small-print">Your shifts are saved to your account and show up on every device you sign in on.</p>
+      <div class="btn-row">
+        <button class="btn ghost" type="button" id="exportCsvBtn">Export this month (CSV)</button>
+      </div>
+
+      <hr>
+      <h4>Account</h4>
+      <p class="small-print" id="accountEmail"></p>
+      <p class="small-print">Changing your password, two-step sign-in or deleting the account needs your current password first.</p>
+      <label>Current password <input name="curPass" type="password" autocomplete="current-password"></label>
+      <label id="curCodeRow" hidden>Authenticator code <input name="curCode" class="code-input small" autocomplete="one-time-code" inputmode="numeric" maxlength="6" autocapitalize="off"></label>
+      <label>New password <span class="opt">8+ characters, letters and numbers</span> <input name="newPass" type="password" autocomplete="new-password"></label>
+      <div class="btn-row">
+        <button class="btn ghost" type="button" id="changePassBtn">Change password</button>
+      </div>
+      <p class="error" role="alert" id="settingsMsg"></p>
+
+      <hr>
+      <h4>Security</h4>
+      <div class="sec-row">
+        <div><b>Two-step sign-in</b><p class="small-print" id="mfaStatus">Checking…</p></div>
+        <button class="btn ghost small" type="button" id="mfaBtn" disabled>Turn on</button>
+      </div>
+      <div class="sec-row" id="lockRow" hidden>
+        <div><b>App lock</b><p class="small-print" id="lockStatus"></p></div>
+        <button class="btn ghost small" type="button" id="lockBtn">Turn on</button>
+      </div>
+      <div class="sec-row">
+        <div><b>Sessions</b><p class="small-print">Lost a phone or signed in on someone else's computer? Sign out everywhere ends every session, including this one.</p></div>
+      </div>
+      <div class="btn-row">
+        <button class="btn ghost" type="button" id="signOutBtn">Sign out</button>
+        <button class="btn ghost" type="button" id="signOutAllBtn">Sign out everywhere</button>
+      </div>
+      <details class="sec-info">
+        <summary>How your data is protected</summary>
+        <ul>
+          <li><b>Only you can see your shifts.</b> The database checks every request against your login, so no other account, including your friends', can read or change them.</li>
+          <li><b>Encrypted in transit.</b> Everything travels over HTTPS. Your password is never stored, only a one-way hash of it.</li>
+          <li><b>Invite only.</b> New accounts need an invited email and a code sent to it.</li>
+          <li><b>Guessing is blocked.</b> Wrong passwords and codes are limited on this device and on the server.</li>
+          <li><b>Leaked passwords are refused.</b> New passwords are checked against known data leaks. Only the first 5 characters of a scrambled fingerprint of the password are sent, never the password itself.</li>
+          <li><b>Two-step sign-in</b> (optional) means a stolen password alone isn't enough to get in.</li>
+          <li><b>App lock</b> (optional) asks for Face ID, Touch ID or your passcode when you come back to the app.</li>
+          <li><b>Locked-down page.</b> The page only runs its own code and one fixed version of the Supabase library, and won't open inside another website.</li>
+          <li><b>Your data stays yours.</b> No ads, trackers or analytics. Export it any time, and delete your account and every shift whenever you want.</li>
+        </ul>
+      </details>
+      <p class="small-print">Deleting your account removes it and all your shifts for good.</p>
+      <div class="btn-row">
+        <button class="btn danger" type="button" id="deleteAccountBtn">Delete my account</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Turn on two-step sign-in -->
+  <dialog id="mfaDialog" class="sheet">
+    <form id="mfaEnrollForm" class="stack" method="dialog" novalidate>
+      <h3>Turn on two-step sign-in</h3>
+      <p class="small-print">1. In an authenticator app (the iPhone Passwords app, Google Authenticator, Microsoft Authenticator or 1Password), scan this code. On this phone, tap <b>Open in authenticator</b> or copy the key instead.</p>
+      <div class="qr-wrap"><img id="mfaQr" class="qr" alt="QR code to add Punchcard to your authenticator app" width="176" height="176"></div>
+      <div class="secret"><code id="mfaSecret"></code></div>
+      <div class="btn-row">
+        <a class="btn ghost small" id="mfaUri" href="#">Open in authenticator</a>
+        <button class="btn ghost small" type="button" id="copySecretBtn">Copy key</button>
+      </div>
+      <p class="small-print">2. Enter the 6-digit code the app shows for Punchcard.</p>
+      <label>Code <input name="code" class="code-input" required autocomplete="one-time-code" inputmode="numeric" maxlength="6" autocapitalize="off"></label>
+      <p class="error" role="alert"></p>
+      <div class="sheet-actions">
+        <span class="spacer"></span>
+        <button class="btn ghost" type="button" data-close>Cancel</button>
+        <button class="btn primary" type="submit">Turn on</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- App lock: covers everything until Face ID / Touch ID / passcode -->
+  <div id="appLock" class="app-lock" hidden>
+    <div class="app-lock-panel panel" role="dialog" aria-modal="true" aria-labelledby="appLockTitle">
+      <svg class="lock-icon" viewBox="0 0 48 48" aria-hidden="true"><rect x="9" y="21" width="30" height="22"/><path d="M15 21v-6a9 9 0 0 1 18 0v6"/><rect x="22" y="29" width="4" height="7"/></svg>
+      <h2 id="appLockTitle">Punchcard is locked</h2>
+      <p class="small-print">Unlock with Face ID, Touch ID or your device passcode.</p>
+      <button class="btn primary big" type="button" id="unlockBtn">Unlock</button>
+      <p class="error" role="alert" id="unlockMsg"></p>
+      <button class="link" type="button" id="lockSignOut">Sign out instead</button>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- integrity: the browser refuses this file if the CDN copy is ever changed -->
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js" integrity="sha256-hZaWX+kY5lZgChtWjToWj1wNPSKmAIhrtvRKZVXbAec=" crossorigin="anonymous"></script>
+  <script src="config.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,3 @@
+# Local-only: Claude settings and the offline test copy (it holds demo shift data)
+.claude/
+.dev/
