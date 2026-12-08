@@ -164,10 +164,12 @@ create trigger punchcard_limit_shifts before insert on public.shifts
   for each row execute function public.limit_shifts();
 
 ------------------------------------------------------------------------------
--- 3. Invite list: only these emails can create an account
+-- 3. Invite list (OFF): anyone with the link can create an account.
 ------------------------------------------------------------------------------
--- Add your own email and your friends' emails here (lowercase), then run.
--- Later you can add more in Table Editor → allowed_emails → Insert row.
+-- To allow only invited emails instead: add them to allowed_emails (lowercase), then run
+--   create trigger punchcard_allowlist before insert on auth.users
+--     for each row execute function public.check_allowed_email();
+-- To open sign-up again later:  drop trigger if exists punchcard_allowlist on auth.users;
 create table if not exists public.allowed_emails (
   email    text primary key check (email = lower(email)),
   added_at timestamptz not null default now()
@@ -188,9 +190,7 @@ begin
   end if;
   return new;
 end $$;
-drop trigger if exists punchcard_allowlist on auth.users;
-create trigger punchcard_allowlist before insert on auth.users
-  for each row execute function public.check_allowed_email();
+drop trigger if exists punchcard_allowlist on auth.users; -- open sign-up (see above to turn the invite list on)
 
 ------------------------------------------------------------------------------
 -- 4. Let people delete their own account (and all their shifts)

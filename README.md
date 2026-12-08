@@ -1,4 +1,4 @@
-﻿# Punchcard
+# Punchcard
 
 A shift tracker for part-time work: your hours, your pay, and which days you worked each month. Sign in on your iPhone and your laptop and both show the same shifts.
 
@@ -11,7 +11,7 @@ A shift tracker for part-time work: your hours, your pay, and which days you wor
 - **Overnight shifts** like 22:00 to 04:00, and a **separate rate for each shift** (weekend or holiday pay).
 - **Safety checks.** A warning if a shift is over 14 hours or you forgot to clock out, and a block on shifts with no paid time.
 - **Works with bad signal.** Changes save on your phone straight away and sync when you're back online, even if the app was opened offline. The square next to Settings shows the sync state: yellow means synced, red means offline with changes waiting.
-- **Accounts for you and your friends.** Only emails on your invite list can create an account. New accounts are confirmed with a 6-digit code sent by email, and "Forgot password?" works with a code too, so it all happens inside the installed app. Everyone only ever sees their own shifts.
+- **Accounts for you and your friends.** Anyone with the link can create an account (you can switch on an invite list instead). New accounts are confirmed with a 6-digit code sent by email, and "Forgot password?" works with a code too, so it all happens inside the installed app. Everyone only ever sees their own shifts.
 - **Security built in** (everyone can read a plain-English version in **Settings → Security → How your data is protected**):
   - **Privacy:** the database itself stops anyone reading or changing another person's shifts, and signed-out visitors get nothing.
   - **Two-step sign-in (optional):** turn it on in Settings and signing in on a new device needs a 6-digit code from an authenticator app (the iPhone Passwords app, Google Authenticator, Microsoft Authenticator, 1Password) as well as the password. The database enforces it too: a session that only has the password can't read or change any shifts.
@@ -35,7 +35,7 @@ A shift tracker for part-time work: your hours, your pay, and which days you wor
 | `index.html`, `style.css`, `app.js` | The app |
 | `config.js` | Your Supabase URL and key (you fill this in) |
 | `manifest.webmanifest`, `sw.js`, `icons/` | Make it installable on iPhone/Android and open with no signal |
-| `supabase.sql` | Creates your database tables, privacy rules and invite list. Safe to run again |
+| `supabase.sql` | Creates your database tables and privacy rules. Safe to run again |
 | `.dev/` | A local test page with a fake backend. Don't upload it |
 
 ---
@@ -79,7 +79,7 @@ Supabase moves things around now and then, so the names below may differ slightl
      ```
    - In **Reset password**, use the same message but start it with "Enter this code in the app to set a new password:".
 3. **Email sign-in settings.** Open **Authentication → Sign In / Providers → Email** and set:
-   - **Allow new users to sign up:** on. The invite list below is what keeps strangers out.
+   - **Allow new users to sign up:** on.
    - **Confirm email:** on.
    - **Minimum password length:** 8, and **Password requirements:** letters and digits.
    - **Email OTP expiration:** 600 seconds (10 minutes).
@@ -91,11 +91,19 @@ Supabase moves things around now and then, so the names below may differ slightl
 
 **If a friend loses their authenticator app:** in **Authentication → Users**, open their user and delete their MFA factor. They can then sign in with just their password and turn two-step sign-in on again with their new phone.
 
-### 5. Add yourself and your friends to the invite list
+### 5. Create your account and share the link
 
-In **Table Editor → allowed_emails**, click **Insert row** and add each email in lowercase, one row each. Include your own. Only these emails can create an account. Removing an email stops new sign-ups with it, but doesn't delete an account that already exists. To remove someone completely, delete their user in **Authentication → Users**, and their shifts go with it.
+Open your site, tap **Create an account**, enter the 6-digit code from the email, and add your jobs. Send your friends the link and they do the same. Everyone only ever sees their own shifts.
 
-Then open your site, tap **Create an account**, enter the 6-digit code from the email, and set your pay rate. Send your friends the link and tell them to do the same with the email you added.
+**Want only invited people instead?** In **Table Editor -> allowed_emails**, add each email in lowercase (include your own), then in **SQL Editor** run:
+
+```sql
+create trigger punchcard_allowlist before insert on auth.users
+  for each row execute function public.check_allowed_email();
+```
+
+To open sign-up again: `drop trigger if exists punchcard_allowlist on auth.users;`. To remove someone completely, delete their user in **Authentication -> Users**, and their shifts go with it.
+
 ### 6. Install it on your iPhone
 
 1. Open your site in **Safari** (it has to be Safari on iPhone).
