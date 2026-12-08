@@ -111,6 +111,10 @@ create policy "two-step when enabled" on public.jobs as restrictive
 
 -- Signed-out visitors get no access at all.
 revoke all on public.settings, public.shifts, public.jobs from anon;
+-- Signed-in users can reach the tables through the API (the rules above still limit them to their own rows).
+-- Needed on newer projects where "Grant API access to new tables automatically" is off.
+grant usage on schema public to authenticated;
+grant select, insert, update, delete on public.settings, public.shifts, public.jobs to authenticated;
 
 -- A shift or clock-in can only point at one of your own jobs.
 create or replace function public.check_own_job() returns trigger
