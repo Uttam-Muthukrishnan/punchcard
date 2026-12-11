@@ -96,7 +96,8 @@ window.supabase = { createClient: () => ({
       const e = net(); if (e) return { data: {}, error: e };
       const d = DB();
       if (mock.allow && !mock.allow.includes(email)) return { data: {}, error: { message: "Database error saving new user", status: 500 } };
-      if (d.users[email]) return { data: { user: { id: crypto.randomUUID(), email, identities: [] }, session: null }, error: null }; // no leak
+      if (d.users[email] && d.users[email].confirmed) return { data: { user: { id: crypto.randomUUID(), email, identities: [] }, session: null }, error: null }; // like Supabase: no email, empty identities
+      if (d.users[email]) { d.users[email].code = sendCode(email); saveDB(d); return { data: { user: { id: d.users[email].id, email, identities: [{}] }, session: null }, error: null }; } // unconfirmed: send a fresh code
       if (password.length < 8) return { data: {}, error: { message: "Password should be at least 8 characters.", status: 422 } };
       d.users[email] = { id: crypto.randomUUID(), password, confirmed: mock.noConfirm ? true : false, code: sendCode(email) }; saveDB(d);
       if (!mock.noConfirm) return { data: { user: { id: d.users[email].id, email }, session: null }, error: null };

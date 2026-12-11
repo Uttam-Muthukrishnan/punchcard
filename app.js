@@ -568,6 +568,13 @@
       if (error) throw error;
       f.password.value = ""; f.password2.value = "";
       if (data.session) { await startSession(data.user); return; } // email confirmation is off in Supabase
+      // Supabase sends no email when the address already has a confirmed account (so nobody can probe
+      // which emails are registered) and returns the user with no identities. Say so instead of waiting for a code.
+      if (data.user && Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+        $("#signInForm").email.value = email;
+        showScreen("signInForm", `${email} already has an account, so no code was sent. Sign in with its password, or tap “Forgot password?” to set a new one.`);
+        return;
+      }
       showVerify(email, "signup", `We've sent a code to ${email}. Enter it to finish creating your account. If you already have an account, sign in instead.`);
     });
   });
