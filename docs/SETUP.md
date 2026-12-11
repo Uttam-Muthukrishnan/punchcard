@@ -48,7 +48,7 @@ window.PUNCHCARD_CONFIG = {
 1. Fork this repository, or create your own and push these files. On a free GitHub plan the repository must be **public** for Pages. Only code lives here; nobody's shifts do.
 2. **Settings → Pages → Build and deployment**: *Deploy from a branch*, branch `main`, folder `/ (root)`. Save.
 3. After about a minute the app is live at `https://<your-username>.github.io/<repo-name>/`.
-4. **Actions** tab: enable workflows if GitHub asks. *Checks* runs on every push; *Uptime and keep-alive* runs every 3 days (see [OPERATIONS.md](OPERATIONS.md)).
+4. **Actions** tab: enable workflows if GitHub asks. *Checks* runs on every push; *Uptime and keep-alive* runs every 6 hours (see [OPERATIONS.md](OPERATIONS.md)).
 
 ## 5. Point Supabase at the site
 

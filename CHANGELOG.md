@@ -25,5 +25,5 @@ First public release, live at https://uttam-muthukrishnan.github.io/punchcard/.
 - A device signed in to a deleted account is sent to sign-in instead of the setup screen
 
 ### Operations
-- GitHub Actions: static checks on every push; uptime check and Supabase keep-alive every 3 days
+- GitHub Actions: static checks on every push; uptime check and Supabase keep-alive every 6 hours
 - Documentation: architecture with diagrams, setup, user guide, operations and testing

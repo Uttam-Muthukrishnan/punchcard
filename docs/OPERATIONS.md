@@ -9,28 +9,47 @@ How Punchcard stays online, what to watch, and what to do when something breaks.
 | Website | GitHub Pages | Global CDN, HTTPS | Static files only; nothing to restart. Deploys about 1 minute after a push to `main`. |
 | Database, Auth, Realtime | Supabase (free plan) | One region, chosen at project creation | **Pauses after 7 days without activity.** The uptime workflow prevents this. |
 | Email codes | Custom SMTP (e.g. Gmail) | Provider's limits | Gmail: about 500/day. Supabase: about 30 emails/hour with custom SMTP (adjustable). |
-| Monitoring | GitHub Actions | Every 3 days + on demand | Fails, and GitHub emails the owner, when the site, Auth or database doesn't answer. |
+| Monitoring | GitHub Actions | Every 6 hours + on demand | Fails, and GitHub emails the owner, when the site, Auth or database doesn't answer. |
 
 ## The uptime and keep-alive workflow
 
-[`.github/workflows/uptime.yml`](../.github/workflows/uptime.yml) runs at 06:17 UTC every third day and on demand (**Actions → Uptime and keep-alive → Run workflow**). It:
+[`.github/workflows/uptime.yml`](../.github/workflows/uptime.yml) runs every 6 hours (at :17 past 00, 06, 12 and 18 UTC) and on demand (**Actions → Uptime and keep-alive → Run workflow**). It needs no setup:
 
-1. reads the Supabase URL and publishable key from `config.js` (no secrets needed);
-2. calls `rpc/keep_alive`, a database function that returns `ok <time>` and touches no data. This counts as activity, so the free project doesn't pause;
-3. checks `auth/v1/health`;
-4. loads the live site and confirms it's Punchcard.
+```mermaid
+flowchart TD
+    S([Every 6 hours]) --> P{Database answers?<br/>4 tries}
+    P -- yes --> A{Sign-in answers?<br/>3 tries}
+    P -- no --> T{SUPABASE_ACCESS_TOKEN<br/>secret set?}
+    T -- yes --> R[Paused? Restore it<br/>wait up to 10 min] --> A
+    T -- no --> F[Run fails:<br/>GitHub emails the owner]
+    A -- yes --> W{Site loads?<br/>3 tries}
+    A -- no --> F
+    W -- yes --> OK([All good])
+    W -- no --> F
+    OK & F --> E[Re-enable own schedule]
+```
 
-A failed run sends an email to the repository owner (GitHub's default notification setting).
+1. **Wakes the database.** It calls `rpc/keep_alive` if section 6 of `supabase.sql` has been run; otherwise it makes a signed-out read that Postgres refuses with *permission denied*. Either way the query reaches the database, so the free project never reaches 7 idle days, and no data is read or changed.
+2. **Restores a paused project automatically**, if the optional secret below is set.
+3. **Checks sign-in and the site**, retrying before reporting anything as down, so a brief blip doesn't produce an email.
+4. **Renews its own schedule.** GitHub switches off scheduled workflows after 60 days without commits; re-enabling the workflow on every run resets that clock.
 
-**One-time requirement:** `keep_alive()` is created by section 6 of `supabase.sql`. If the first run fails with *"keep_alive() is missing"*, run `supabase.sql` again in the SQL Editor.
+A run fails only if something is still down after the retries (and the restore). GitHub then emails the repository owner.
 
-**GitHub's 60-day rule:** GitHub disables scheduled workflows in a public repository after 60 days without any commits. It emails a warning first; click **Enable workflow** on the Actions tab, or push any small change.
+### Optional: let it restore the database by itself
+
+With the 6-hour ping the project shouldn't ever pause. To cover it anyway (say, after a Supabase-side pause):
+
+1. Supabase: **Account → Access Tokens → Generate new token**, named *Punchcard uptime*.
+2. GitHub repo: **Settings → Secrets and variables → Actions → New repository secret**, name `SUPABASE_ACCESS_TOKEN`, paste the token.
+
+The token is stored encrypted by GitHub and only used by this workflow to read the project's status and call **restore**. Never paste it anywhere else.
 
 ## When something is down
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| Uptime run: *database didn't answer* | Project paused, or a Supabase incident | Supabase dashboard → project → **Restore**. Check status.supabase.com. |
+| Uptime run: *database is down* | Project paused, or a Supabase incident | With the token secret it restores itself. Otherwise: Supabase dashboard → project → **Restore**. Check status.supabase.com. |
 | Dashboard shows *Failed to retrieve users / connection timeout*, API returns 5xx | Project restarting, or an incident | Wait 5–10 min. If it persists: **Project Settings → General → Restart project**. |
 | Uptime run: *site returned HTTP 404* | Pages disabled or repo renamed | **Settings → Pages**: branch `main`, folder `/`. |
 | People don't receive codes | SMTP password changed, or provider limit | Re-enter the SMTP settings; check **Authentication → Logs**. |

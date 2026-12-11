@@ -1,84 +1,141 @@
-# Keeps Punchcard online:
-#  1. Free Supabase projects pause after 7 days without activity. Calling the
-#     keep_alive() database function every 3 days stops that from happening.
-#  2. Checks the live site, sign-in service and database answer. If any of them
-#     is down, this run fails and GitHub emails the repository owner.
-# No secrets are needed: the project URL and publishable key are already public in config.js.
+# Keeps Punchcard online without anyone having to look after it.
+#
+# Every 6 hours this:
+#  1. Wakes the database. Free Supabase projects pause after 7 days without
+#     activity; a query every 6 hours means that never happens. It uses
+#     keep_alive() if supabase.sql section 6 has been run, otherwise a
+#     signed-out read that Postgres refuses (permission denied), which still
+#     reaches the database. No data is read or changed either way.
+#  2. If the database doesn't answer and the optional SUPABASE_ACCESS_TOKEN
+#     secret is set, checks whether the project is paused and restores it,
+#     then waits for it to come back.
+#  3. Checks sign-in and the live site, retrying before calling anything down.
+#  4. Re-enables its own schedule, so GitHub's 60-days-without-commits rule
+#     never switches it off.
+# A failed run means something stayed down after all of that; GitHub emails the owner.
 name: Uptime and keep-alive
 
 on:
   schedule:
-    - cron: "17 6 */3 * *"   # 06:17 UTC on every third day of the month
-  workflow_dispatch:          # "Run workflow" button on the Actions tab
+    - cron: "17 */6 * * *"
+  workflow_dispatch:
   push:
     branches: [main]
     paths: [config.js, .github/workflows/uptime.yml]
 
 permissions:
   contents: read
+  actions: write   # only to keep this workflow's own schedule enabled
 
 concurrency:
   group: uptime
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - name: Work out the GitHub Pages address
+      - name: Read settings
         env:
           REPO: ${{ github.repository }}
-        run: |
-          owner=$(echo "${REPO%%/*}" | tr '[:upper:]' '[:lower:]'); name="${REPO#*/}"
-          echo "SITE_URL=https://$owner.github.io/$name/" >> "$GITHUB_ENV"
-
-      - name: Read the Supabase address and public key from config.js
         run: |
           url=$(grep -oE 'supabaseUrl:[[:space:]]*"[^"]+"' config.js | sed -E 's/.*"(.*)"/\1/')
           key=$(grep -oE 'supabaseAnonKey:[[:space:]]*"[^"]+"' config.js | sed -E 's/.*"(.*)"/\1/')
           if [ -z "$url" ] || [ -z "$key" ] || echo "$url$key" | grep -q 'YOUR-'; then
             echo "::error::config.js has no Supabase project filled in"; exit 1
           fi
-          echo "SB_URL=$url" >> "$GITHUB_ENV"
-          echo "SB_KEY=$key" >> "$GITHUB_ENV"
+          ref=$(echo "$url" | sed -E 's#https://([^.]+)\.supabase\.co.*#\1#')
+          owner=$(echo "${REPO%%/*}" | tr '[:upper:]' '[:lower:]'); name="${REPO#*/}"
+          {
+            echo "SB_URL=$url"; echo "SB_KEY=$key"; echo "SB_REF=$ref"
+            echo "SITE_URL=https://$owner.github.io/$name/"
+          } >> "$GITHUB_ENV"
 
-      - name: Wake the database (keep_alive)
+      - name: Wake the database
+        id: db
         run: |
-          for i in 1 2 3; do
-            code=$(curl -sS -o body.txt -w '%{http_code}' -X POST "$SB_URL/rest/v1/rpc/keep_alive" \
+          ping_db() {
+            # Preferred: the keep_alive() function (supabase.sql section 6).
+            code=$(curl -sS -m 30 -o body.txt -w '%{http_code}' -X POST "$SB_URL/rest/v1/rpc/keep_alive" \
               -H "apikey: $SB_KEY" -H "Content-Type: application/json" -d '{}' || echo 000)
-            if [ "$code" = "200" ]; then echo "Database answered: $(cat body.txt)"; exit 0; fi
-            echo "Attempt $i: HTTP $code $(head -c 300 body.txt 2>/dev/null)"; sleep 20
+            if [ "$code" = "200" ]; then echo "Database answered keep_alive: $(cat body.txt)"; return 0; fi
+            # Fallback: a signed-out read. Postgres itself refuses it with 42501,
+            # which proves the database is awake and counts as activity.
+            code=$(curl -sS -m 30 -o body.txt -w '%{http_code}' "$SB_URL/rest/v1/settings?select=user_id&limit=1" \
+              -H "apikey: $SB_KEY" || echo 000)
+            if grep -q '"42501"' body.txt 2>/dev/null || [ "$code" = "200" ]; then
+              echo "Database answered (HTTP $code, access correctly refused to signed-out visitors)"; return 0
+            fi
+            echo "Database: HTTP $code $(head -c 200 body.txt 2>/dev/null)"; return 1
+          }
+          for i in 1 2 3 4; do
+            ping_db && { echo "up=1" >> "$GITHUB_OUTPUT"; exit 0; }
+            sleep 30
           done
-          if [ "$code" = "404" ]; then
-            echo "::error::keep_alive() is missing. Run section 6 of supabase.sql in the Supabase SQL Editor."
-          else
-            echo "::error::The database didn't answer. If the project is paused, open it in Supabase and click Restore."
+          echo "up=0" >> "$GITHUB_OUTPUT"
+          echo "::warning::The database didn't answer after 4 tries"
+
+      - name: Restore a paused project (needs SUPABASE_ACCESS_TOKEN)
+        if: steps.db.outputs.up == '0'
+        env:
+          TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+        run: |
+          if [ -z "$TOKEN" ]; then
+            echo "::error::The database is down. Open the project in Supabase; if it says Paused, click Restore. (Add a SUPABASE_ACCESS_TOKEN secret to let this run do it automatically.)"
+            exit 1
           fi
+          api() { curl -sS -m 30 -H "Authorization: Bearer $TOKEN" "$@"; }
+          status=$(api "https://api.supabase.com/v1/projects/$SB_REF" | sed -nE 's/.*"status":"([^"]+)".*/\1/p')
+          echo "Project status: ${status:-unknown}"
+          case "$status" in
+            INACTIVE|PAUSED)
+              echo "Project is paused: restoring"
+              api -X POST "https://api.supabase.com/v1/projects/$SB_REF/restore" -o /dev/null -w 'restore: HTTP %{http_code}\n' ;;
+            ACTIVE_HEALTHY|COMING_UP|RESTORING|ACTIVE_UNHEALTHY) ;;
+            *) echo "::warning::Unexpected status '$status'" ;;
+          esac
+          for i in $(seq 1 30); do   # wait up to ~10 minutes for it to come back
+            sleep 20
+            code=$(curl -sS -m 20 -o body.txt -w '%{http_code}' "$SB_URL/rest/v1/settings?select=user_id&limit=1" -H "apikey: $SB_KEY" || echo 000)
+            if grep -q '"42501"' body.txt 2>/dev/null; then echo "Database is back"; exit 0; fi
+          done
+          echo "::error::The database is still down after restoring. Check status.supabase.com and the Supabase dashboard."
           exit 1
 
-      - name: Check the sign-in service
+      - name: Check sign-in
         run: |
-          code=$(curl -sS -o /dev/null -w '%{http_code}' "$SB_URL/auth/v1/health" -H "apikey: $SB_KEY" || echo 000)
-          echo "Auth health: HTTP $code"
-          [ "$code" = "200" ] || { echo "::error::Supabase Auth is not answering (HTTP $code)"; exit 1; }
+          for i in 1 2 3; do
+            code=$(curl -sS -m 30 -o /dev/null -w '%{http_code}' "$SB_URL/auth/v1/health" -H "apikey: $SB_KEY" || echo 000)
+            [ "$code" = "200" ] && { echo "Sign-in service: OK"; exit 0; }
+            echo "Attempt $i: HTTP $code"; sleep 30
+          done
+          echo "::error::Supabase sign-in isn't answering. Usually a Supabase incident: see status.supabase.com"; exit 1
 
       - name: Check the live site
         run: |
-          code=$(curl -sSL -o page.html -w '%{http_code}' "$SITE_URL" || echo 000)
-          echo "Site: HTTP $code at $SITE_URL"
-          [ "$code" = "200" ] || { echo "::error::The site returned HTTP $code"; exit 1; }
-          grep -q 'Punchcard' page.html || { echo "::error::The site loaded but doesn't look like Punchcard"; exit 1; }
+          for i in 1 2 3; do
+            code=$(curl -sSL -m 30 -o page.html -w '%{http_code}' "$SITE_URL" || echo 000)
+            if [ "$code" = "200" ] && grep -q 'Punchcard' page.html; then echo "Site: OK at $SITE_URL"; exit 0; fi
+            echo "Attempt $i: HTTP $code"; sleep 30
+          done
+          echo "::error::The site isn't loading. Usually a GitHub incident: see githubstatus.com"; exit 1
+
+      - name: Keep this schedule switched on
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/uptime.yml/enable" && echo "Schedule renewed" || echo "::warning::Couldn't renew the schedule"
 
       - name: Summary
         if: always()
         run: |
           {
-            echo "### Punchcard uptime check"
-            echo "- Site: $SITE_URL"
-            echo "- Database: ${SB_URL:-unknown}"
-            echo "- Run at: $(date -u '+%Y-%m-%d %H:%M UTC')"
+            echo "### Punchcard uptime"
+            echo "| | |"; echo "|---|---|"
+            echo "| Site | $SITE_URL |"
+            echo "| Database | ${SB_URL:-unknown} |"
+            echo "| Checked | $(date -u '+%Y-%m-%d %H:%M UTC') |"
           } >> "$GITHUB_STEP_SUMMARY"

@@ -77,7 +77,7 @@ flowchart LR
     UI -- "REST: read & write own rows" --> DB
     DB -- "changes" --> RT -- "WebSocket" --> UI
     UI -. "first 5 chars of SHA-1 only" .-> HIBP["Pwned Passwords API"]
-    Act -- "every 3 days" --> DB
+    Act -- "every 6 hours" --> DB
     Act -- "health check" --> Pages
 ```
 
@@ -88,7 +88,8 @@ More detail, including the data model, sync design and sign-in flow, is in **[do
 | Piece | How it stays up |
 |---|---|
 | **Website** | GitHub Pages serves it from a worldwide CDN over HTTPS, so it's reachable from anywhere. |
-| **Database** | Free Supabase projects pause after 7 days of no activity. The [uptime workflow](.github/workflows/uptime.yml) calls the database every 3 days to keep it awake. |
+| **Database** | Free Supabase projects pause after 7 days of no activity. The [uptime workflow](.github/workflows/uptime.yml) pings the database every 6 hours so it never pauses, and can restore it automatically if it ever does. |
+| **Self-renewing** | The workflow re-enables its own schedule on every run, so GitHub never switches it off for inactivity. |
 | **Monitoring** | The same workflow checks the site, sign-in and database. If anything is down, the run fails and GitHub emails the owner. |
 | **Offline use** | If the network drops, the installed app still opens, shows your shifts and saves new ones, then syncs later. |
 
@@ -128,7 +129,7 @@ punchcard/
 ├── icons/                 App icons
 ├── supabase.sql           Database schema, row-level security, triggers, keep-alive
 ├── .dev/test.html         The whole app against a fake in-browser backend, for testing
-├── .github/workflows/     Checks on every push; uptime + keep-alive every 3 days
+├── .github/workflows/     Checks on every push; uptime + keep-alive every 6 hours
 └── docs/                  Architecture, setup, user guide, operations, testing
 ```
 

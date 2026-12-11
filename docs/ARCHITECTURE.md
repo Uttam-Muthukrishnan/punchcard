@@ -55,7 +55,7 @@ flowchart TB
 | Auth | Supabase Auth | Accounts, email codes, sessions, TOTP two-step sign-in |
 | Data | Supabase Postgres + PostgREST | Tables, row-level security, validation triggers |
 | Live updates | Supabase Realtime | Pushes row changes to the user's other devices |
-| Ops | GitHub Actions | Static checks on push; uptime and keep-alive every 3 days |
+| Ops | GitHub Actions | Static checks on push; uptime and keep-alive every 6 hours |
 
 ## 2. Data model
 
@@ -263,7 +263,8 @@ flowchart LR
     Push --> PG["GitHub Pages build<br/>~1 minute"]
     PG --> Live(["Live site"])
     Live --> SWU["Installed apps fetch the new files<br/>on next open (network-first)"]
-    Cron["Actions: Uptime<br/>every 3 days"] --> KA["rpc/keep_alive<br/>keeps the free DB awake"]
+    Cron["Actions: Uptime<br/>every 6 hours"] --> KA["DB ping<br/>keeps the free DB awake"]
+    KA -- "down" --> RS["Auto-restore via<br/>Management API"]
     Cron --> HC["site + auth health"]
     HC -- fail --> Mail["GitHub emails the owner"]
 ```
