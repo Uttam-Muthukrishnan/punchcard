@@ -117,14 +117,20 @@ grant usage on schema public to authenticated;
 grant select, insert, update, delete on public.settings, public.shifts, public.jobs to authenticated;
 
 -- A shift or clock-in can only point at one of your own jobs.
-create or replace function public.check_own_job() returns trigger
+-- (One function per table: a shared one fails because shifts has no active_job_id and settings has no job_id.)
+create or replace function public.check_shift_job() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
-  if tg_table_name = 'shifts' and new.job_id is not null
+  if new.job_id is not null
      and not exists (select 1 from public.jobs where id = new.job_id and user_id = new.user_id) then
     raise exception 'That job belongs to another account';
   end if;
-  if tg_table_name = 'settings' and new.active_job_id is not null
+  return new;
+end $$;
+create or replace function public.check_active_job() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if new.active_job_id is not null
      and not exists (select 1 from public.jobs where id = new.active_job_id and user_id = new.user_id) then
     raise exception 'That job belongs to another account';
   end if;
@@ -132,10 +138,11 @@ begin
 end $$;
 drop trigger if exists punchcard_own_job on public.shifts;
 create trigger punchcard_own_job before insert or update on public.shifts
-  for each row execute function public.check_own_job();
+  for each row execute function public.check_shift_job();
 drop trigger if exists punchcard_own_job on public.settings;
 create trigger punchcard_own_job before insert or update on public.settings
-  for each row execute function public.check_own_job();
+  for each row execute function public.check_active_job();
+drop function if exists public.check_own_job();
 
 -- Stop one account from creating endless jobs.
 create or replace function public.limit_jobs() returns trigger
@@ -213,7 +220,8 @@ grant execute on function public.delete_my_account() to authenticated;
 revoke all on function public.check_allowed_email() from public, anon, authenticated;
 revoke all on function public.limit_shifts()        from public, anon, authenticated;
 revoke all on function public.limit_jobs()          from public, anon, authenticated;
-revoke all on function public.check_own_job()       from public, anon, authenticated;
+revoke all on function public.check_shift_job()     from public, anon, authenticated;
+revoke all on function public.check_active_job()    from public, anon, authenticated;
 revoke all on function public.passed_required_mfa() from public, anon;
 grant execute on function public.passed_required_mfa() to authenticated; -- used by the policies above
 
