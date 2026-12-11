@@ -7,7 +7,7 @@
 **A part-time shift tracker for students who work more than one job.**
 Log shifts, clock in and out, and see your hours and pay for every job, on your phone and laptop at once.
 
-[**Open the app →**](https://uttam-muthukrishnan.github.io/punchcard/)
+[**Open the app →**](https://uttam-muthukrishnan.github.io/punchcard/) &nbsp;·&nbsp; [**Install on your phone (iPhone & Android)**](docs/INSTALL.md)
 
 [![Uptime and keep-alive](https://github.com/Uttam-Muthukrishnan/punchcard/actions/workflows/uptime.yml/badge.svg)](https://github.com/Uttam-Muthukrishnan/punchcard/actions/workflows/uptime.yml)
 [![Checks](https://github.com/Uttam-Muthukrishnan/punchcard/actions/workflows/checks.yml/badge.svg)](https://github.com/Uttam-Muthukrishnan/punchcard/actions/workflows/checks.yml)
@@ -95,13 +95,27 @@ More detail, including the data model, sync design and sign-in flow, is in **[do
 
 Operating notes, limits and what to do if something goes down: **[docs/OPERATIONS.md](docs/OPERATIONS.md)**.
 
-## Using it
+## Use it as an app on your phone
 
-1. Open **https://uttam-muthukrishnan.github.io/punchcard/** and tap **Create an account**.
+No App Store or Play Store needed. Each person installs it on their own phone from the link and creates their own account.
+
+| | iPhone / iPad | Android |
+|---|---|---|
+| **Browser** | Safari (required) | Chrome |
+| **1** | Open https://uttam-muthukrishnan.github.io/punchcard/ | Open https://uttam-muthukrishnan.github.io/punchcard/ |
+| **2** | Tap **Share** (square with ↑) | Tap **⋮** (top right) |
+| **3** | **Add to Home Screen** | **Install app** (or **Add to Home screen**) |
+| **4** | **Add** | **Install** |
+| **5** | Open Punchcard from the Home Screen icon | Open Punchcard from the Home Screen or app drawer |
+
+It opens full screen with its own icon, works without signal, stays signed in, and syncs with your laptop. Step-by-step help, desktop install and troubleshooting: **[docs/INSTALL.md](docs/INSTALL.md)**.
+
+## Getting started
+
+1. Open the app and tap **Create an account**.
 2. Enter the 6-digit code from the email (check spam the first time).
 3. Add your name, currency and every job you work, each with its hourly pay.
 4. Log past shifts by tapping a day on the dial, or tap **Clock in** when you start work.
-5. On iPhone: open the link in **Safari**, then **Share → Add to Home Screen**.
 
 The full walkthrough is in **[docs/USER_GUIDE.md](docs/USER_GUIDE.md)**.
 
@@ -130,7 +144,7 @@ punchcard/
 ├── supabase.sql           Database schema, row-level security, triggers, keep-alive
 ├── .dev/test.html         The whole app against a fake in-browser backend, for testing
 ├── .github/workflows/     Checks on every push; uptime + keep-alive every 6 hours
-└── docs/                  Architecture, setup, user guide, operations, testing
+└── docs/                  Phone install, user guide, architecture, setup, operations, testing
 ```
 
 ## Testing

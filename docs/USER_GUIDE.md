@@ -18,7 +18,7 @@ Everything you can do in Punchcard, in the order you'll need it.
 | Android | Open in **Chrome** → **⋮** → **Install app** |
 | Laptop | Chrome or Edge: the install icon in the address bar. Or just bookmark it. |
 
-Sign in once and it stays signed in. It opens even without signal.
+Sign in once and it stays signed in. It opens even without signal. Step-by-step help with pictures of each button, and fixes if something doesn't appear: [INSTALL.md](INSTALL.md).
 
 ## The screen
 
