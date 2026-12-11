@@ -211,6 +211,16 @@
   async function send(op) {
     try {
       const q = sb.from(op.table);
+      // A partial settings change (e.g. just the clock-in time) only updates the row that's there.
+      // An upsert would create a missing row from the database's blanks: no name, USD, rate 0.
+      if (op.table === "settings" && op.op === "upsert" && !("currency" in op.row)) {
+        const { data, error } = await q.update(op.row).eq("user_id", op.row.user_id).select("user_id");
+        if (error) return error;
+        if (data && data.length) return null;
+        if (!settings || !settings.currency) return { message: "your name and currency aren't saved yet", code: "PC001" };
+        const res = await sb.from("settings").upsert({ name: settings.name || "", rate: Number(settings.rate) || 0, currency: settings.currency, ...op.row });
+        return res.error || null;
+      }
       const res = op.op === "delete" ? await q.delete().eq("id", op.id) : await q.upsert(op.row);
       return res.error || null;
     } catch (e) {
@@ -379,7 +389,8 @@
     if (/totp|mfa|factor|challenge/i.test(m)) return "That authenticator code isn't right. Codes change every 30 seconds: enter the one showing now.";
     if (/invalid login/i.test(m)) return "That email and password don't match. Check them and try again.";
     if (/not confirmed/i.test(m)) return "Confirm your email first with the code we sent you.";
-    if (/database error saving new user|not invited/i.test(m)) return "This email isn't on the invite list. Ask the person who runs this tracker to add it, then try again.";
+    if (/not invited/i.test(m)) return "This email isn't on the invite list. Ask the person who runs this tracker to add it, then try again.";
+    if (/database error saving new user/i.test(m)) return "The account couldn't be created. Try again in a minute. If it keeps happening, this tracker may only accept invited emails.";
     if (/already registered|already exists/i.test(m)) return "There's already an account with that email. Sign in instead.";
     if (/signups? not allowed|disabled/i.test(m)) return "New accounts are turned off for this tracker.";
     if (/expired|invalid.*(otp|token)|token.*(expired|invalid)/i.test(m)) return "That code is wrong or has expired. Check the latest email, or send a new code.";
@@ -1396,7 +1407,12 @@
     const s = { id: editing && editing.id ? editing.id : uuid(), ...readShiftForm() };
     if (!s.date || !s.start || !s.end) { $("#shiftError").textContent = "Add a date, start time and end time."; return; }
     if (s.date < "2000-01-01" || s.date > "2100-12-31") { $("#shiftError").textContent = "Pick a date between the years 2000 and 2100."; return; }
-    if (shiftMinutes(s) === 0) { $("#shiftError").textContent = "This shift has no paid time. Check the start, end and break."; return; }
+    if (shiftMinutes(s) === 0) {
+      $("#shiftError").textContent = editing && editing.clockOut
+        ? "Less than a minute on the clock, so there's nothing to save. Set the real times, or tap Discard."
+        : "This shift has no paid time. Check the start, end and break.";
+      return;
+    }
     const ops = [{ table: "shifts", op: "upsert", row: toRow(s) }];
     const clockingOut = editing && editing.clockOut;
     if (clockingOut) ops.push({ table: "settings", op: "upsert", row: settingsPatch({ active_start: null, active_job_id: null }) });
