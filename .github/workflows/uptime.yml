@@ -1,0 +1,84 @@
+# Keeps Punchcard online:
+#  1. Free Supabase projects pause after 7 days without activity. Calling the
+#     keep_alive() database function every 3 days stops that from happening.
+#  2. Checks the live site, sign-in service and database answer. If any of them
+#     is down, this run fails and GitHub emails the repository owner.
+# No secrets are needed: the project URL and publishable key are already public in config.js.
+name: Uptime and keep-alive
+
+on:
+  schedule:
+    - cron: "17 6 */3 * *"   # 06:17 UTC on every third day of the month
+  workflow_dispatch:          # "Run workflow" button on the Actions tab
+  push:
+    branches: [main]
+    paths: [config.js, .github/workflows/uptime.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: uptime
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the GitHub Pages address
+        env:
+          REPO: ${{ github.repository }}
+        run: |
+          owner=$(echo "${REPO%%/*}" | tr '[:upper:]' '[:lower:]'); name="${REPO#*/}"
+          echo "SITE_URL=https://$owner.github.io/$name/" >> "$GITHUB_ENV"
+
+      - name: Read the Supabase address and public key from config.js
+        run: |
+          url=$(grep -oE 'supabaseUrl:[[:space:]]*"[^"]+"' config.js | sed -E 's/.*"(.*)"/\1/')
+          key=$(grep -oE 'supabaseAnonKey:[[:space:]]*"[^"]+"' config.js | sed -E 's/.*"(.*)"/\1/')
+          if [ -z "$url" ] || [ -z "$key" ] || echo "$url$key" | grep -q 'YOUR-'; then
+            echo "::error::config.js has no Supabase project filled in"; exit 1
+          fi
+          echo "SB_URL=$url" >> "$GITHUB_ENV"
+          echo "SB_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: Wake the database (keep_alive)
+        run: |
+          for i in 1 2 3; do
+            code=$(curl -sS -o body.txt -w '%{http_code}' -X POST "$SB_URL/rest/v1/rpc/keep_alive" \
+              -H "apikey: $SB_KEY" -H "Content-Type: application/json" -d '{}' || echo 000)
+            if [ "$code" = "200" ]; then echo "Database answered: $(cat body.txt)"; exit 0; fi
+            echo "Attempt $i: HTTP $code $(head -c 300 body.txt 2>/dev/null)"; sleep 20
+          done
+          if [ "$code" = "404" ]; then
+            echo "::error::keep_alive() is missing. Run section 6 of supabase.sql in the Supabase SQL Editor."
+          else
+            echo "::error::The database didn't answer. If the project is paused, open it in Supabase and click Restore."
+          fi
+          exit 1
+
+      - name: Check the sign-in service
+        run: |
+          code=$(curl -sS -o /dev/null -w '%{http_code}' "$SB_URL/auth/v1/health" -H "apikey: $SB_KEY" || echo 000)
+          echo "Auth health: HTTP $code"
+          [ "$code" = "200" ] || { echo "::error::Supabase Auth is not answering (HTTP $code)"; exit 1; }
+
+      - name: Check the live site
+        run: |
+          code=$(curl -sSL -o page.html -w '%{http_code}' "$SITE_URL" || echo 000)
+          echo "Site: HTTP $code at $SITE_URL"
+          [ "$code" = "200" ] || { echo "::error::The site returned HTTP $code"; exit 1; }
+          grep -q 'Punchcard' page.html || { echo "::error::The site loaded but doesn't look like Punchcard"; exit 1; }
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Punchcard uptime check"
+            echo "- Site: $SITE_URL"
+            echo "- Database: ${SB_URL:-unknown}"
+            echo "- Run at: $(date -u '+%Y-%m-%d %H:%M UTC')"
+          } >> "$GITHUB_STEP_SUMMARY"

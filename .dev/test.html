@@ -1,0 +1,249 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Punchcard (mock backend)</title>
+<link href="https://fonts.googleapis.com/css2?family=Unbounded:wght@500;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<script>
+// Local test harness only — not part of the app. Fakes the Supabase client with
+// an in-memory DB persisted to localStorage ("the server"), and switches:
+//   mock.offline = true      every request fails like a dropped connection
+//   mock.rejectNext = true   the next write is refused like an RLS error
+//   mock.rejectTable = "settings"  every write to that table is refused (like the old broken trigger)
+//   mock.expired = true      getSession returns no session (token expired)
+//   mock.recovery = true     next boot behaves like a password-reset link
+window.PUNCHCARD_CONFIG = { supabaseUrl: "https://mock.supabase.co", supabaseAnonKey: "mock" };
+const flags = JSON.parse(localStorage.getItem("mockflags") || "{}");
+window.mock = new Proxy(flags, { set(t, k, v) { t[k] = v; localStorage.setItem("mockflags", JSON.stringify(t)); return true; } });
+Object.defineProperty(navigator, "onLine", { get: () => !mock.offline, configurable: true });
+
+const DB = () => { const d = JSON.parse(localStorage.getItem("mockdb") || '{"shifts":[],"settings":[],"jobs":[],"users":{}}'); d.jobs = d.jobs || []; return d; };
+const saveDB = (d) => localStorage.setItem("mockdb", JSON.stringify(d));
+const net = () => mock.offline ? { message: "TypeError: Failed to fetch", code: "" } : null;
+const pk = (t) => t === "settings" ? "user_id" : "id";
+let session = JSON.parse(localStorage.getItem("mocksession") || "null");
+const listeners = [];
+const emit = (ev, s) => listeners.forEach((f) => f(ev, s));
+const setSession = (s) => { session = s; s ? localStorage.setItem("mocksession", JSON.stringify(s)) : localStorage.removeItem("mocksession"); };
+const authed = () => session && !mock.expired;
+window.mockLog = [];
+const sendCode = (email) => { const c = String(Math.floor(100000 + Math.random() * 900000)); mock.lastCode = c; console.info(`[mock email] code for ${email}: ${c}`); return c; };
+
+// Two-step sign-in: the "authenticator app" always shows mock.totp (default 135790).
+const TOTP = () => String(mock.totp || "135790");
+const me = () => session && DB().users[session.user.email];
+const factorsOf = (u) => (u && u.factors) || [];
+const hasMfa = (u) => factorsOf(u).some((f) => f.status === "verified");
+// Like the restrictive "two-step when enabled" policy in supabase.sql.
+const mfaBlocked = () => hasMfa(me()) && session.aal !== "aal2";
+const signIn = (u, email, aal = "aal1") => { mock.expired = false; setSession({ user: { id: u.id, email, factors: factorsOf(u) }, aal }); emit("SIGNED_IN", session); };
+
+// Leaked-password check: these count as leaked. Anything else is clean.
+const LEAKED = ["Password123", "Summer2024", "Qwerty123"];
+const realFetch = window.fetch.bind(window);
+window.fetch = async (url, opts) => {
+  if (String(url).startsWith("https://api.pwnedpasswords.com/range/")) {
+    if (mock.pwnedDown) throw new TypeError("Failed to fetch");
+    const prefix = String(url).slice(-5);
+    const lines = [];
+    for (const pw of LEAKED) {
+      const h = [...new Uint8Array(await crypto.subtle.digest("SHA-1", new TextEncoder().encode(pw)))].map((b) => b.toString(16).padStart(2, "0")).join("").toUpperCase();
+      if (h.startsWith(prefix)) lines.push(`${h.slice(5)}:4821`);
+    }
+    mockLog.push(`pwned ${prefix}`);
+    return new Response(lines.join("\r\n") + "\r\n0000000000000000000000000000000000A:2", { status: 200 });
+  }
+  return realFetch(url, opts);
+};
+
+// Fake Face ID: mock.bio = true makes the device "support" it; mock.bioFail = true makes it refuse.
+if (mock.bio) {
+  window.PublicKeyCredential = window.PublicKeyCredential || function () {};
+  PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable = async () => true;
+  const ok = () => mock.bioFail ? Promise.reject(new DOMException("denied", "NotAllowedError")) : Promise.resolve({ rawId: new Uint8Array([1, 2, 3, 4]).buffer });
+  Object.defineProperty(navigator, "credentials", { value: { create: () => { mockLog.push("bio create"); return ok(); }, get: () => { mockLog.push("bio get"); return ok(); } }, configurable: true });
+}
+
+window.supabase = { createClient: () => ({
+  auth: {
+    getSession: async () => {
+      if (mock.recovery) { mock.recovery = false; emit("PASSWORD_RECOVERY", session); }
+      return { data: { session: authed() ? session : null } };
+    },
+    // Asks the "server": a login whose account was deleted gets a 403, like Supabase.
+    getUser: async () => {
+      if (net()) return { data: { user: null }, error: { message: "Failed to fetch" } };
+      if (!session) return { data: { user: null }, error: { message: "Auth session missing!", status: 400 } };
+      const exists = Object.values(DB().users).some((u) => u.id === session.user.id);
+      return exists ? { data: { user: session.user }, error: null } : { data: { user: null }, error: { message: "User from sub claim in JWT does not exist", status: 403 } };
+    },
+    onAuthStateChange: (f) => { listeners.push(f); return { data: { subscription: { unsubscribe() {} } } }; },
+    // Like a real project with "Confirm email" on and the code ({{ .Token }}) in the email.
+    // The last code "emailed" is in mock.lastCode. mock.allow = ["a@b.c"] turns on the invite list.
+    signInWithPassword: async ({ email, password }) => {
+      const e = net(); if (e) return { data: {}, error: e };
+      const u = DB().users[email];
+      if (!u || u.password !== password) return { data: {}, error: { message: "Invalid login credentials", status: 400 } };
+      if (u.confirmed === false) return { data: {}, error: { message: "Email not confirmed", status: 400 } };
+      signIn(u, email);
+      return { data: { user: session.user, session }, error: null };
+    },
+    signUp: async ({ email, password }) => {
+      const e = net(); if (e) return { data: {}, error: e };
+      const d = DB();
+      if (mock.allow && !mock.allow.includes(email)) return { data: {}, error: { message: "Database error saving new user", status: 500 } };
+      if (d.users[email]) return { data: { user: { id: crypto.randomUUID(), email, identities: [] }, session: null }, error: null }; // no leak
+      if (password.length < 8) return { data: {}, error: { message: "Password should be at least 8 characters.", status: 422 } };
+      d.users[email] = { id: crypto.randomUUID(), password, confirmed: mock.noConfirm ? true : false, code: sendCode(email) }; saveDB(d);
+      if (!mock.noConfirm) return { data: { user: { id: d.users[email].id, email }, session: null }, error: null };
+      setSession({ user: { id: d.users[email].id, email } });
+      return { data: { user: session.user, session }, error: null };
+    },
+    resend: async ({ email }) => {
+      const e = net(); if (e) return { error: e };
+      const d = DB(); if (d.users[email] && !d.users[email].confirmed) { d.users[email].code = sendCode(email); saveDB(d); }
+      return { data: {}, error: null };
+    },
+    resetPasswordForEmail: async (email) => {
+      const e = net(); if (e) return { error: e };
+      const d = DB(); if (d.users[email]) { d.users[email].code = sendCode(email); saveDB(d); }
+      mockLog.push("reset-email"); return { error: null };
+    },
+    verifyOtp: async ({ email, token, type }) => {
+      const e = net(); if (e) return { data: {}, error: e };
+      const d = DB(), u = d.users[email];
+      if (!u || !u.code || u.code !== token) return { data: {}, error: { message: "Token has expired or is invalid", status: 403 } };
+      u.code = null; if (type === "signup") u.confirmed = true; saveDB(d);
+      signIn(u, email);
+      return { data: { user: session.user, session }, error: null };
+    },
+    updateUser: async ({ password }) => {
+      const e = net(); if (e) return { data: {}, error: e };
+      if (!session) return { data: {}, error: { message: "Auth session missing!", status: 401 } };
+      const d = DB(); d.users[session.user.email].password = password; saveDB(d);
+      mockLog.push("password changed");
+      return { data: { user: session.user }, error: null };
+    },
+    refreshSession: async () => {
+      if (!session) return { data: {}, error: { message: "Auth session missing!" } };
+      if (!hasMfa(me())) setSession({ ...session, aal: "aal1" });
+      return { data: { session }, error: null };
+    },
+    signOut: async ({ scope } = {}) => {
+      mockLog.push(`signout ${scope || "local"}`);
+      if (scope === "others") return { error: null }; // this device stays signed in
+      setSession(null); emit("SIGNED_OUT", null); return { error: null };
+    },
+    mfa: {
+      getAuthenticatorAssuranceLevel: async () => {
+        if (!session) return { data: { currentLevel: null, nextLevel: null }, error: null };
+        return { data: { currentLevel: session.aal || "aal1", nextLevel: hasMfa(me()) ? "aal2" : "aal1" }, error: null };
+      },
+      listFactors: async () => {
+        const e = net(); if (e) return { data: null, error: e };
+        const all = factorsOf(me()).map((f) => ({ id: f.id, factor_type: "totp", status: f.status, friendly_name: f.name }));
+        return { data: { all, totp: all.filter((f) => f.status === "verified"), phone: [] }, error: null };
+      },
+      enroll: async ({ friendlyName }) => {
+        const e = net(); if (e) return { data: null, error: e };
+        const d = DB(), u = d.users[session.user.email];
+        const f = { id: crypto.randomUUID(), status: "unverified", name: friendlyName };
+        u.factors = [...factorsOf(u), f]; saveDB(d);
+        const secret = "JBSWY3DPEHPK3PXPMOCKMOCK";
+        const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 21 21"><rect width="21" height="21" fill="#fff"/><path d="M1 1h7v7H1zM13 1h7v7h-7zM1 13h7v7H1zM10 3h1v1h-1zM10 10h3v1h-3zM15 12h2v3h-2zM10 15h1v4h-1z" fill="#000"/></svg>`;
+        mockLog.push("mfa enroll");
+        return { data: { id: f.id, type: "totp", totp: { qr_code: `data:image/svg+xml;utf-8,${encodeURIComponent(svg)}`, secret, uri: `otpauth://totp/Punchcard:${session.user.email}?secret=${secret}&issuer=Punchcard` } }, error: null };
+      },
+      challengeAndVerify: async ({ factorId, code }) => {
+        const e = net(); if (e) return { data: null, error: e };
+        const d = DB(), u = d.users[session.user.email], f = factorsOf(u).find((x) => x.id === factorId);
+        if (!f || code !== TOTP()) { mockLog.push("mfa wrong code"); return { data: null, error: { message: "Invalid TOTP code entered", status: 422 } }; }
+        f.status = "verified"; saveDB(d);
+        setSession({ ...session, aal: "aal2" }); emit("MFA_CHALLENGE_VERIFIED", session);
+        mockLog.push("mfa verified");
+        return { data: {}, error: null };
+      },
+      unenroll: async ({ factorId }) => {
+        const e = net(); if (e) return { data: null, error: e };
+        const d = DB(), u = d.users[session.user.email], f = factorsOf(u).find((x) => x.id === factorId);
+        if (f && f.status === "verified" && session.aal !== "aal2") return { data: null, error: { message: "AAL2 required", status: 403 } };
+        u.factors = factorsOf(u).filter((x) => x.id !== factorId); saveDB(d);
+        mockLog.push(`mfa unenroll ${f ? f.status : "?"}`);
+        return { data: {}, error: null };
+      },
+    },
+  },
+  rpc: async (fn) => {
+    const e = net(); if (e) return { error: e };
+    if (fn !== "delete_my_account" || !authed()) return { error: { message: "not allowed" } };
+    if (mfaBlocked()) return { error: { message: "Enter your authenticator code first" } };
+    const d = DB(), id = session.user.id;
+    delete d.users[session.user.email];
+    d.shifts = d.shifts.filter((r) => r.user_id !== id); d.settings = d.settings.filter((r) => r.user_id !== id); d.jobs = d.jobs.filter((r) => r.user_id !== id);
+    saveDB(d); mockLog.push("delete account"); return { data: null, error: null };
+  },
+  from: (t) => {
+    const mine = () => DB()[t].filter((r) => authed() && !mfaBlocked() && r.user_id === session.user.id);
+    return {
+      select: () => {
+        let rng = null;
+        const run = (single) => {
+          const e = net(); if (e) return Promise.resolve({ data: null, error: e });
+          let rows = mine();
+          if (rng) rows = rows.slice(rng[0], rng[1] + 1);
+          mockLog.push(`select ${t}${rng ? ` ${rng}` : ""}`);
+          return Promise.resolve({ data: single ? rows[0] || null : rows, error: null });
+        };
+        const q = {
+          order: () => q, range: (a, b) => { rng = [a, b]; return q; },
+          maybeSingle: () => run(true), then: (a, b) => run(false).then(a, b),
+        };
+        return q;
+      },
+      upsert: async (row) => {
+        const e = net(); if (e) return { error: e };
+        if (mock.rejectTable === t) return { error: { message: `record "new" has no field "job_id"`, code: "42703" } };
+        if (!authed() || mfaBlocked() || row.user_id !== session.user.id || mock.rejectNext) {
+          mock.rejectNext = false;
+          return { error: { message: "new row violates row-level security policy", code: "42501" } };
+        }
+        const d = DB();
+        // Like the check_own_job trigger: a shift or clock-in must point at one of your own jobs.
+        const jid = row.job_id || row.active_job_id;
+        if (jid && !d.jobs.some((j) => j.id === jid && j.user_id === row.user_id)) return { error: { message: "That job belongs to another account", code: "P0001" } };
+        const i = d[t].findIndex((r) => r[pk(t)] === row[pk(t)]);
+        if (i >= 0) d[t][i] = { ...d[t][i], ...row };
+        else d[t].push(t === "settings" ? { name: "", rate: 0, currency: "USD", active_start: null, active_job_id: null, ...row } : row);
+        saveDB(d); mockLog.push(`upsert ${t}`); return { error: null };
+      },
+      // update(patch).eq(col, v).select(): changes existing rows only; returns the rows it changed.
+      update: (patch) => ({ eq: (c, v) => ({ select: async () => {
+        const e = net(); if (e) return { data: null, error: e };
+        if (mock.rejectTable === t) return { data: null, error: { message: `record "new" has no field "job_id"`, code: "42703" } };
+        const d = DB(); const hit = [];
+        d[t].forEach((r, i) => { if (r[c] === v && authed() && !mfaBlocked() && r.user_id === session.user.id) { d[t][i] = { ...r, ...patch }; hit.push(d[t][i]); } });
+        saveDB(d); mockLog.push(`update ${t} (${hit.length})`); return { data: hit, error: null };
+      } }) }),
+      delete: () => ({ eq: async (c, v) => {
+        const e = net(); if (e) return { error: e };
+        const d = DB(); d[t] = d[t].filter((r) => !(r[c] === v && authed() && r.user_id === session.user.id)); saveDB(d);
+        mockLog.push(`delete ${t}`); return { error: null };
+      } }),
+    };
+  },
+  channel: () => ({ on() { return this; }, subscribe() { return this; } }),
+  removeChannel() {},
+}) };
+
+fetch("../index.html").then((r) => r.text()).then((html) => {
+  const body = html.slice(html.indexOf("<body>") + 6, html.indexOf("<script"));
+  document.body.insertAdjacentHTML("afterbegin", body);
+  const s = document.createElement("script"); s.src = "../app.js"; document.body.appendChild(s);
+});
+</script>
+</body>
+</html>

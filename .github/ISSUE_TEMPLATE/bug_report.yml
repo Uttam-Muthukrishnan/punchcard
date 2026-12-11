@@ -1,0 +1,39 @@
+name: Bug report
+description: Something in Punchcard doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "Please don't include your password, codes, or anyone's email address. For security problems use **Security → Report a vulnerability** instead."
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you did, what you expected, and what you saw instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: "1. Clock in to Warehouse\n2. Reload the page\n3. ..."
+  - type: dropdown
+    id: device
+    attributes:
+      label: Device
+      options:
+        - iPhone / iPad (installed to Home Screen)
+        - iPhone / iPad (Safari)
+        - Android
+        - Laptop / desktop
+    validations:
+      required: true
+  - type: input
+    id: browser
+    attributes:
+      label: Browser and version
+      placeholder: "Safari 18, Chrome 131, ..."
+  - type: textarea
+    id: extra
+    attributes:
+      label: Screenshots or anything else

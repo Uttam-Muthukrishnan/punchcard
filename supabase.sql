@@ -240,3 +240,15 @@ begin
     alter publication supabase_realtime add table public.jobs;
   end if;
 end $$;
+
+------------------------------------------------------------------------------
+-- 6. Keep-alive: free Supabase projects pause after a week with no activity.
+--    The GitHub Action in .github/workflows/uptime.yml calls this every few days.
+--    It reads nothing and changes nothing: it only proves the database answered.
+------------------------------------------------------------------------------
+create or replace function public.keep_alive() returns text
+language sql stable security invoker set search_path = '' as $$
+  select 'ok ' || to_char(now() at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"');
+$$;
+revoke all on function public.keep_alive() from public;
+grant execute on function public.keep_alive() to anon, authenticated;

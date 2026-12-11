@@ -1,0 +1,45 @@
+# Quick checks on every push and pull request, so a broken file never reaches the live site unnoticed.
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  static:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: JavaScript parses
+        run: |
+          node --check app.js
+          node --check sw.js
+          node --check config.js
+
+      - name: Manifest is valid JSON
+        run: node -e "JSON.parse(require('fs').readFileSync('manifest.webmanifest','utf8').replace(/^﻿/,''))"
+
+      - name: Every file the app and service worker load exists
+        run: |
+          set -e
+          for f in index.html style.css app.js config.js sw.js manifest.webmanifest icons/icon-192.png icons/icon-512.png icons/apple-touch-icon.png; do
+            test -f "$f" || { echo "::error::missing $f"; exit 1; }
+          done
+          grep -q 'punchcard-v[0-9]' sw.js || { echo "::error::sw.js has no cache version"; exit 1; }
+
+      - name: Security policy is still in place
+        run: |
+          grep -q 'Content-Security-Policy' index.html || { echo "::error::index.html lost its Content-Security-Policy"; exit 1; }
+          grep -q 'integrity="sha256-' index.html || { echo "::error::the Supabase script lost its integrity check"; exit 1; }
+          if grep -nE 'service_role|sb_secret_' config.js app.js index.html; then
+            echo "::error::a secret Supabase key must never be in the site files"; exit 1
+          fi

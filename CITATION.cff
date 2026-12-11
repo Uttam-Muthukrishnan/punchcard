@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+message: "If you use or refer to Punchcard, please cite it as below."
+title: "Punchcard: a part-time shift tracker for people with more than one job"
+type: software
+authors:
+  - given-names: Uttam
+    family-names: Muthukrishnan
+    alias: Uttam-Muthukrishnan
+repository-code: "https://github.com/Uttam-Muthukrishnan/punchcard"
+url: "https://uttam-muthukrishnan.github.io/punchcard/"
+abstract: >-
+  Punchcard is an installable, offline-capable web app for logging part-time
+  shifts across several jobs, each with its own hourly pay. It shows a month as
+  a dial of worked days, totals hours and earnings per job, and syncs across
+  devices in real time. It is a static site on GitHub Pages backed by Supabase
+  (Postgres with row-level security, Auth with email codes and TOTP two-step
+  sign-in, and Realtime).
+keywords:
+  - shift tracker
+  - timesheet
+  - part-time work
+  - progressive web app
+  - offline-first
+  - supabase
+  - row-level security
+license: MIT
+version: "1.0.0"
+date-released: "2026-12-11"
