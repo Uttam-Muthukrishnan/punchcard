@@ -839,6 +839,10 @@
   }
   $("#signOutBtn").addEventListener("click", () => signOut());
   document.querySelectorAll("[data-signout]").forEach((b) => b.addEventListener("click", () => signOut()));
+  $("#topSignOutBtn").addEventListener("click", () => {
+    if (settings && settings.active_start && !confirm("You're still clocked in. The timer keeps running while you're signed out. Sign out anyway?")) return;
+    signOut();
+  });
   $("#signOutAllBtn").addEventListener("click", () => signOut("global"));
   $("#retryBtn").addEventListener("click", () => location.reload());
 

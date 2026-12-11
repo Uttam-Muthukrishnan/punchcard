@@ -496,10 +496,12 @@ body::after {
   .app { padding: calc(var(--safe-t) + 16px) 14px calc(var(--safe-b) + 24px); }
   .frame { inset: calc(var(--safe-t) + 4px) 4px calc(var(--safe-b) + 4px); }
   .topbar .btn.ghost { min-height: 34px; padding: 0 10px; font-size: 11px; }
-  .topbar-actions { gap: 8px; }
-  .brand { font-size: 13px; gap: 8px; }
+  .topbar-actions { gap: 6px; min-width: 0; }
+  .topbar .btn.ghost { padding: 0 8px; letter-spacing: .08em; }
+  .brand { font-size: 13px; gap: 8px; min-width: 0; }
+  /* Room for Settings + Sign out: the sync light stays, its word goes (it's still read out to screen readers). */
+  .sync span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .sync::before, .sync::after { display: none; }
-  .sync span { font-size: 10px; letter-spacing: .08em; }
   .month-title { font-size: 17px; }
   .btn.icon { width: 36px; min-height: 36px; }
   .dial-panel { padding: 14px 10px 12px; }
