@@ -56,6 +56,10 @@
   const outboxKey = () => `punchcard.outbox.${user.id}`;
   const saveCache = () => store.set(cacheKey(), { settings, shifts, jobs });
   const saveOutbox = () => store.set(outboxKey(), outbox);
+  // Changes the server refused. Kept (never silently thrown away) until you retry or discard them.
+  let failed = [], failReason = "", healTried = false;
+  const failedKey = () => `punchcard.failed.${user.id}`;
+  const saveFailed = () => store.set(failedKey(), { ops: failed, reason: failReason });
 
   /* ---------------- time + money ---------------- */
   function startOfMonth(d) { return new Date(d.getFullYear(), d.getMonth(), 1); }
@@ -225,10 +229,15 @@
     while (outbox.length) {
       const err = await send(outbox[0]);
       if (err && isRetryable(err)) { flushing = false; if (appOpen) setSync("offline"); return; }
-      if (err) { rejected = true; toast(`A change couldn't be saved: ${err.message}`); }
+      if (err) {
+        rejected = true;
+        failed.push(outbox[0]); failReason = err.message || "the server refused it";
+        saveFailed();
+      }
       outbox.shift();
       saveOutbox();
     }
+    if (rejected) renderFailBar();
     flushing = false;
     if (appOpen) setSync("ok");
     if (rejected) refresh(); // put the screen back in line with what's really saved
@@ -257,10 +266,22 @@
       ]);
       if (st.error) throw st.error;
       if (jb.error) throw jb.error;
+      const had = settings;
       shifts = rows.map(fromRow);
       jobs = (jb.data || []).map(jobFromRow);
       settings = st.data ? mergeSettings(null, st.data) : null;
       outbox.forEach(applyLocal); // keep changes that haven't reached the server yet
+      failed.forEach(applyLocal); // and the refused ones, until you retry or discard them
+      // This device knows your settings but the server has none (e.g. the first save was refused):
+      // keep them on screen and send them again, once, instead of dropping you back to setup.
+      if (!settings && had && !healTried) {
+        healTried = true;
+        settings = had;
+        queue({ table: "settings", op: "upsert", row: settingsPatch({
+          name: had.name || "", rate: Number(had.rate) || 0, currency: had.currency || "USD",
+          active_start: had.active_start || null, active_job_id: jobById(had.active_job_id) ? had.active_job_id : null,
+        }) });
+      }
       if (settings) saveCache();
       if (appOpen) { render(); if (!outbox.length) setSync("ok"); }
       return true;
@@ -302,6 +323,16 @@
     });
   }
 
+  // A sensible first guess from the browser's region; it's only a default on the setup screen.
+  function guessCurrency() {
+    const loc = Intl.NumberFormat().resolvedOptions().locale || navigator.language || "";
+    const region = (loc.split("-")[1] || "").toUpperCase();
+    const map = { IN: "INR", GB: "GBP", US: "USD", CA: "CAD", AU: "AUD", CH: "CHF", JP: "JPY", SE: "SEK", NO: "NOK", DK: "DKK", PL: "PLN" };
+    const euro = ["DE", "AT", "FR", "IT", "ES", "NL", "BE", "IE", "PT", "FI", "GR", "LU", "SK", "SI", "EE", "LV", "LT", "MT", "CY", "HR"];
+    const c = map[region] || (euro.includes(region) ? "EUR" : "USD");
+    return CURRENCIES.includes(c) ? c : "USD";
+  }
+
   function showScreen(id, lead) {
     appOpen = false;
     clearInterval(tickTimer);
@@ -320,9 +351,11 @@
     if (id !== "mfaForm") mfaThen = null; // leaving the code screen cancels what it was going to do
     if (id === "profileForm" && !el.dataset.ready) {
       el.dataset.ready = "1";
-      el.currency.value = (Intl.NumberFormat().resolvedOptions().locale || "").endsWith("-IN") ? "INR" : "USD";
+      el.currency.value = guessCurrency();
       fillJobEditor(el, []);
     }
+    // Jobs already on the server: show them, so finishing setup never creates duplicates.
+    if (id === "profileForm" && user && activeJobs().length) fillJobEditor(el, activeJobs());
     if (id === "jobsForm") fillJobEditor(el, [{ name: "", rate: settings && settings.rate ? settings.rate : "" }]);
     const first = $("input", el);
     if (first && !isIOS) setTimeout(() => first.focus(), 30); // iOS: don't pop the keyboard uninvited
@@ -736,6 +769,8 @@
     user = { id: u.id, email: u.email };
     store.set("punchcard.lastUser", user);
     outbox = store.get(outboxKey()) || [];
+    const f = store.get(failedKey()) || {};
+    failed = f.ops || []; failReason = f.reason || ""; healTried = false;
     const cached = store.get(cacheKey());
     settings = cached ? cached.settings : null;
     shifts = cached ? cached.shifts || [] : [];
@@ -748,7 +783,9 @@
     const ok = await refresh();
     if (!user || mfaThen) return; // the authenticator-code screen has taken over
     if (!settings) {
-      if (ok) showScreen("profileForm");
+      // Jobs or shifts already saved: the account was set up, only the name/currency row is missing.
+      if (ok && (jobs.length || shifts.length)) showScreen("profileForm", "Almost done: confirm your name and currency. Your jobs and shifts are safe.");
+      else if (ok) showScreen("profileForm");
       else showScreen("loadFailed");
       return;
     }
@@ -760,10 +797,11 @@
   }
 
   function clearLocal() {
-    if (user) { store.del(cacheKey()); store.del(outboxKey()); }
+    if (user) { store.del(cacheKey()); store.del(outboxKey()); store.del(failedKey()); }
     store.del("punchcard.lastUser");
     if (channel) { try { sb.removeChannel(channel); } catch {} channel = null; }
-    user = null; settings = null; shifts = []; jobs = []; outbox = []; authed = false; mfaOn = false;
+    user = null; settings = null; shifts = []; jobs = []; outbox = []; failed = []; authed = false; mfaOn = false;
+    $("#failBar").hidden = true;
     unlockScreen();
   }
 
@@ -820,10 +858,30 @@
   }
 
   function render() {
+    renderFailBar();
     if (!settings) return;
     renderMonth();
     renderClock();
   }
+
+  function renderFailBar() {
+    const bar = $("#failBar");
+    if (!failed.length) { bar.hidden = true; return; }
+    const n = failed.length;
+    $("#failMsg").textContent = `${n} change${n === 1 ? "" : "s"} couldn't be saved (${failReason}). They're kept on this device. Try again, or discard them.`;
+    bar.hidden = false;
+  }
+  $("#failRetry").addEventListener("click", () => {
+    const ops = failed; failed = []; saveFailed();
+    // Retrying goes through the normal queue, so the same rules (newest change wins) apply.
+    queue(...ops);
+  });
+  $("#failDiscard").addEventListener("click", () => {
+    const n = failed.length;
+    if (!confirm(`Discard ${n} unsaved change${n === 1 ? "" : "s"}? They'll be removed from this device.`)) return;
+    failed = []; saveFailed(); renderFailBar();
+    refresh();
+  });
 
   function shiftItem(s, showDate = true) {
     const dt = parseYmd(s.date);
@@ -1408,8 +1466,8 @@
   const sf = $("#settingsForm");
 
   $("#settingsBtn").addEventListener("click", () => {
-    sf.name.value = settings.name || "";
-    sf.currency.value = settings.currency;
+    sf.name.value = (settings && settings.name) || "";
+    sf.currency.value = (settings && settings.currency) || guessCurrency();
     fillJobEditor(sf, activeJobs());
     $("#jobsMsg").textContent = "";
     sf.newPass.value = ""; sf.curPass.value = ""; sf.curCode.value = "";
@@ -1726,7 +1784,8 @@
         store.del(cacheKey());
         if (!outbox.length) store.del(outboxKey());
         if (channel) { try { sb.removeChannel(channel); } catch {} channel = null; }
-        user = null; authed = false; settings = null; shifts = []; mfaOn = false;
+        user = null; authed = false; settings = null; shifts = []; jobs = []; failed = []; mfaOn = false;
+        $("#failBar").hidden = true;
         unlockScreen();
         showScreen("signInForm", "You've been signed out. Sign in again to continue.");
       }

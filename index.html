@@ -149,6 +149,14 @@
       </div>
     </header>
 
+    <div class="fail-bar" id="failBar" role="alert" hidden>
+      <p id="failMsg"></p>
+      <div class="fail-actions">
+        <button class="btn" type="button" id="failRetry">Try again</button>
+        <button class="btn ghost" type="button" id="failDiscard">Discard</button>
+      </div>
+    </div>
+
     <div class="install-tip" id="installTip" hidden>
       <p>Add Punchcard to your Home Screen: tap <b>Share</b> <svg aria-label="Share" viewBox="0 0 24 24" width="16" height="16"><path d="M12 3v12M7 8l5-5 5 5M5 12v8h14v-8" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg> then <b>Add to Home Screen</b>.</p>
       <button class="btn ghost" type="button" id="installTipClose">Got it</button>

@@ -1,7 +1,7 @@
 ﻿// Punchcard service worker: lets the app open with no signal.
 // App files: network first (so updates arrive), cached copy when offline.
 // Supabase API calls are never cached: the app's outbox handles offline saving.
-const CACHE = "punchcard-v11";
+const CACHE = "punchcard-v12";
 const SHELL = [
   "./", "index.html", "style.css", "app.js", "config.js", "manifest.webmanifest",
   "icons/icon-192.png", "icons/icon-512.png", "icons/apple-touch-icon.png",

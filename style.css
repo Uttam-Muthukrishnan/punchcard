@@ -147,6 +147,10 @@ input[type="date"], input[type="time"] { -webkit-appearance: none; appearance: n
 .sync[data-state="offline"] { color: var(--danger); }
 @keyframes blink { 50% { opacity: .15; } }
 
+.fail-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: var(--gap); padding: 12px 14px; border: 1px solid var(--danger); }
+.fail-bar[hidden] { display: none; }
+.fail-bar p { margin: 0; color: var(--danger); flex: 1 1 260px; }
+.fail-actions { display: flex; gap: 8px; }
 .install-tip { display: flex; align-items: center; gap: 12px; margin-bottom: var(--gap); padding: 12px 14px; border: 1px solid var(--acid); background: var(--acid-dim); }
 .install-tip p { margin: 0; flex: 1; font-size: 13px; }
 .install-tip svg { vertical-align: -3px; }
