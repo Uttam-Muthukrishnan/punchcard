@@ -789,6 +789,17 @@
     outbox.forEach(applyLocal);
     if (settings && (jobs.length || offline)) openApp(); // show what we have instantly
     if (offline) { authed = false; if (!settings) showScreen("loadFailed"); else setSync("offline"); return; }
+    // A saved login can outlive its account (deleted on another device, or by the owner).
+    // Ask the server; if the account is gone, go back to sign-in instead of a setup screen that can't save.
+    try {
+      const { error } = await sb.auth.getUser();
+      if (error && (error.status === 401 || error.status === 403 || /not exist|not found/i.test(error.message || ""))) {
+        clearLocal();
+        try { await sb.auth.signOut({ scope: "local" }); } catch {}
+        showScreen("signInForm", "That account no longer exists. Sign in, or create a new account.");
+        return;
+      }
+    } catch {}
     authed = true;
     verifiedTotp().then((f) => { mfaOn = !!f; }).catch(() => {});
     const ok = await refresh();
@@ -827,6 +838,7 @@
     if (u) $("#signInForm").email.value = u.email;
   }
   $("#signOutBtn").addEventListener("click", () => signOut());
+  document.querySelectorAll("[data-signout]").forEach((b) => b.addEventListener("click", () => signOut()));
   $("#signOutAllBtn").addEventListener("click", () => signOut("global"));
   $("#retryBtn").addEventListener("click", () => location.reload());
 
